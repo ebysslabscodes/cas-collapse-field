@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta property="og:title" content="CAS Collapse Field" />
+    <meta property="og:description" content="Discrete collapse under fixed rules. Inspired by Collatz." />
+    <meta property="og:image" content="https://ebysslabscodes.github.io/cas-collapse-field/preview.png" />
+    <meta property="og:url" content="https://ebysslabscodes.github.io/cas-collapse-field/" />
+    <meta property="og:type" content="website" />
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <title>CAS Collapse Field</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        html,
+        body {
+            background: #020205;
+            overflow: hidden;
+            width: 100vw;
+            height: 100vh;
+            font-family: "Segoe UI", Arial, sans-serif;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+
+        #title {
+            position: fixed;
+            bottom: 50px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(230, 240, 255, 0.78);
+            font-size: clamp(10px, 2.6vw, 13px);
+            letter-spacing: clamp(0.18em, 1vw, 0.45em);
+            text-transform: uppercase;
+            pointer-events: none;
+            white-space: nowrap;
+            text-align: center;
+        }
+
+        #info {
+            position: fixed;
+            bottom: 29px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(180, 210, 255, 0.48);
+            font-size: clamp(8px, 2vw, 10px);
+            letter-spacing: clamp(0.10em, 0.6vw, 0.22em);
+            text-transform: uppercase;
+            pointer-events: none;
+            white-space: nowrap;
+            text-align: center;
+        }
+
+        #legend {
+            position: fixed;
+            bottom: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(210, 220, 235, 0.42);
+            font-size: clamp(7px, 1.8vw, 9px);
+            letter-spacing: clamp(0.08em, 0.45vw, 0.16em);
+            text-transform: uppercase;
+            pointer-events: none;
+            white-space: nowrap;
+            text-align: center;
+        }
+    </style>
+</head>
+
+
+<body>
+    <canvas id="c"></canvas>
+    <div id="title">CAS COLLAPSE FIELD</div>
+    <div id="info">INSPIRED BY COLLATZ · DISCRETE COLLAPSE · NO INTERVENTION</div>
+    <div id="legend">LINES = TRAJECTORIES · ORANGE = PEAKS BEFORE COLLAPSE · CENTER = ATTRACTOR</div>
+
+    <script>
+        const canvas = document.getElementById("c");
+        const ctx = canvas.getContext("2d");
+
+        let W, H, cx, cy;
+
+        function resize() {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            W = canvas.width = Math.floor(window.innerWidth * dpr);
+            H = canvas.height = Math.floor(window.innerHeight * dpr);
+            canvas.style.width = window.innerWidth + "px";
+            canvas.style.height = window.innerHeight + "px";
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            cx = window.innerWidth / 2;
+            cy = window.innerHeight / 2;
+        }
+
+        resize();
+        window.addEventListener("resize", resize);
+
+        const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+
+        const PATH_COUNT = isMobile ? 85 : 190;
+        const MAX_START = isMobile ? 750 : 1900;
+        const MAX_STEPS = isMobile ? 520 : 800;
+
+        let zoom = isMobile ? 0.82 : 0.88;
+        let rotation = 0;
+        let isDragging = false;
+        let lastX = 0;
+        let lastY = 0;
+        let userRot = 0;
+        let userTilt = 0;
+        let lastDistance = null;
+
+        function collatzSequence(n) {
+            const seq = [n];
+            let safety = 0;
+
+            while (n !== 1 && safety < MAX_STEPS) {
+                n = n % 2 === 0 ? n / 2 : 3 * n + 1;
+                seq.push(n);
+                safety++;
+            }
+
+            return seq;
+        }
+
+        function buildPath(start, index) {
+            const seq = collatzSequence(start);
+            const points = [];
+
+            let angle = index * 0.34;
+            let radius = 5 + (index % 17) * 0.75;
+
+            const maxVal = Math.max(...seq);
+            const peakIndex = seq.indexOf(maxVal);
+
+            for (let i = 0; i < seq.length; i++) {
+                const val = seq[i];
+                const even = val % 2 === 0;
+
+                const turn = even ? -0.18 : 0.31;
+                const magnitude = Math.log(val + 1) / Math.log(maxVal + 2);
+                const collapse = i / seq.length;
+
+                angle += turn + Math.sin(i * 0.08 + index) * 0.012;
+
+                radius += magnitude * 3.8;
+                radius *= 0.992;
+
+                const collapseFactor = 1 - collapse * 0.82;
+                const r = radius * collapseFactor;
+
+                points.push({
+                    x: Math.cos(angle) * r,
+                    y: Math.sin(angle) * r,
+                    step: i,
+                    val,
+                    even,
+                    magnitude,
+                    collapse
+                });
+            }
+
+            return {
+                start,
+                seq,
+                points,
+                maxVal,
+                peakIndex,
+                steps: seq.length,
+                phase: Math.random() * Math.PI * 2,
+                speed: 0.35 + Math.random() * 0.9
+            };
+        }
+
+        const paths = [];
+
+        for (let i = 1; i <= PATH_COUNT; i++) {
+            const start = 2 + Math.floor((i / PATH_COUNT) * MAX_START);
+            paths.push(buildPath(start, i));
+        }
+
+        function getTouchDistance(touches) {
+            const dx = touches[0].clientX - touches[1].clientX;
+            const dy = touches[0].clientY - touches[1].clientY;
+            return Math.sqrt(dx * dx + dy * dy);
+        }
+
+        canvas.addEventListener("mousedown", e => {
+            isDragging = true;
+            lastX = e.clientX;
+            lastY = e.clientY;
+        });
+
+        canvas.addEventListener("mousemove", e => {
+            if (!isDragging) return;
+            userRot += (e.clientX - lastX) * 0.004;
+            userTilt += (e.clientY - lastY) * 0.0015;
+            lastX = e.clientX;
+            lastY = e.clientY;
+        });
+
+        window.addEventListener("mouseup", () => isDragging = false);
+
+        canvas.addEventListener("touchstart", e => {
+            if (e.touches.length === 1) {
+                isDragging = true;
+                lastX = e.touches[0].clientX;
+                lastY = e.touches[0].clientY;
+                lastDistance = null;
+            }
+
+            if (e.touches.length === 2) {
+                isDragging = false;
+                lastDistance = getTouchDistance(e.touches);
+            }
+        }, { passive: false });
+
+        canvas.addEventListener("touchmove", e => {
+            if (e.touches.length === 2) {
+                const dist = getTouchDistance(e.touches);
+
+                if (lastDistance !== null) {
+                    zoom *= dist > lastDistance ? 1.025 : 0.975;
+                    zoom = Math.max(0.35, Math.min(3.2, zoom));
+                }
+
+                lastDistance = dist;
+                e.preventDefault();
+                return;
+            }
+
+            if (e.touches.length === 1 && isDragging) {
+                userRot += (e.touches[0].clientX - lastX) * 0.004;
+                userTilt += (e.touches[0].clientY - lastY) * 0.0015;
+
+                lastX = e.touches[0].clientX;
+                lastY = e.touches[0].clientY;
+
+                e.preventDefault();
+            }
+        }, { passive: false });
+
+        window.addEventListener("touchend", () => {
+            isDragging = false;
+            lastDistance = null;
+        });
+
+        canvas.addEventListener("wheel", e => {
+            zoom *= e.deltaY > 0 ? 0.93 : 1.08;
+            zoom = Math.max(0.35, Math.min(3.2, zoom));
+            e.preventDefault();
+        }, { passive: false });
+
+        let frame = 0;
+        let lastFrameTime = 0;
+        const fpsLimit = isMobile ? 34 : 60;
+        const frameInterval = 1000 / fpsLimit;
+
+        function render(now = 0) {
+            if (now - lastFrameTime < frameInterval) {
+                requestAnimationFrame(render);
+                return;
+            }
+
+            lastFrameTime = now;
+            frame++;
+
+            const t = frame * 0.012;
+
+            ctx.fillStyle = "rgba(2, 2, 8, 0.17)";
+            ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+
+            rotation += isMobile ? 0.00075 : 0.001;
+
+            const scale = Math.min(window.innerWidth, window.innerHeight) * 0.018 * zoom;
+
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.rotate(rotation + userRot);
+
+            const tiltOffset = Math.sin(userTilt) * 22;
+
+            // center attractor
+            const pulse = 0.82 + Math.sin(t * 2.2) * 0.18;
+            const attractor = ctx.createRadialGradient(0, 0, 0, 0, 0, 82 * pulse);
+            attractor.addColorStop(0, "rgba(255, 230, 150, 0.42)");
+            attractor.addColorStop(0.28, "rgba(255, 180, 90, 0.14)");
+            attractor.addColorStop(1, "rgba(0, 0, 0, 0)");
+            ctx.fillStyle = attractor;
+            ctx.beginPath();
+            ctx.arc(0, 0, 82 * pulse, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 1 → 4 → 2 → 1 attractor cycle markers
+            for (let i = 0; i < 3; i++) {
+                const a = t + i * (Math.PI * 2 / 3);
+                const x = Math.cos(a) * 18;
+                const y = Math.sin(a) * 18;
+                ctx.fillStyle = "rgba(255, 245, 190, 0.9)";
+                ctx.beginPath();
+                ctx.arc(x, y, 2.4 + pulse, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // trajectories
+            for (const path of paths) {
+                const flicker = 0.55 + 0.45 * Math.sin(t * path.speed + path.phase);
+                const alphaBase = Math.min(0.38, 0.08 + path.steps / 320);
+
+                ctx.beginPath();
+
+                for (let i = 0; i < path.points.length; i++) {
+                    const p = path.points[i];
+
+                    const wave = Math.sin(t * 1.45 + i * 0.08 + path.phase) * 1.7;
+                    const collapseWave = Math.sin(t + p.collapse * Math.PI * 2) * 3.2;
+
+                    const x = (p.x + wave) * scale;
+                    const y = (p.y + collapseWave + tiltOffset * p.collapse) * scale;
+
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+
+                const hueShift = path.steps > 120 ? 235 : 205;
+                const green = Math.max(110, 220 - path.steps * 0.22);
+                ctx.strokeStyle = `rgba(${hueShift}, ${green}, 255, ${alphaBase * flicker})`;
+                ctx.lineWidth = Math.max(0.28, Math.min(1.05, path.steps / 130));
+                ctx.stroke();
+
+                // peak value marker: fewer, intentional orange points
+                const showPeak =
+                    path.peakIndex > 0 &&
+                    path.points[path.peakIndex] &&
+                    path.steps > 28 &&
+                    path.maxVal > path.start * 2.2;
+
+                if (showPeak) {
+                    const p = path.points[path.peakIndex];
+                    const x = p.x * scale;
+                    const y = (p.y + tiltOffset * p.collapse) * scale;
+
+                    const peakStrength = Math.min(1, Math.log(path.maxVal + 1) / 12);
+                    const peakPulse = 0.75 + Math.sin(t * 2.6 + path.phase) * 0.25;
+                    const r = (2.4 + peakStrength * 6.5) * peakPulse;
+
+                    const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 5.5);
+                    glow.addColorStop(0, `rgba(255, 220, 120, ${0.42 + flicker * 0.25})`);
+                    glow.addColorStop(0.35, `rgba(255, 165, 60, ${0.18 + flicker * 0.12})`);
+                    glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+
+                    ctx.fillStyle = glow;
+                    ctx.beginPath();
+                    ctx.arc(x, y, r * 5.5, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = `rgba(255, 210, 110, ${0.70 + flicker * 0.25})`;
+                    ctx.beginPath();
+                    ctx.arc(x, y, r, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+
+            ctx.restore();
+
+            requestAnimationFrame(render);
+        }
+
+        ctx.fillStyle = "#020205";
+        ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+        requestAnimationFrame(render);
+    </script>
+</body>
+
+</html>
